@@ -1,0 +1,1237 @@
+<!DOCTYPE html>
+<html lang="ru" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PostureAI — Умный контроль осанки через веб-камеру</title>
+    <!-- Подключение Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Шрифт Inter -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <!-- Иконки Lucide -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                    },
+                    colors: {
+                        slate: {
+                            850: '#151e2e',
+                            900: '#0f172a',
+                            950: '#090d16',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        body {
+            background-color: #090d16;
+            color: #f8fafc;
+            overflow-x: hidden;
+        }
+        /* Зеркальное отображение видео и канваса для естественного восприятия */
+        .mirror-view {
+            transform: scaleX(-1);
+        }
+        /* Плавная пульсация при предупреждении */
+        @keyframes alertPulse {
+            0%, 100% { box-shadow: inset 0 0 0 3px rgba(239, 68, 68, 0.7), 0 0 25px rgba(239, 68, 68, 0.25); }
+            50% { box-shadow: inset 0 0 0 6px rgba(239, 68, 68, 0.95), 0 0 40px rgba(239, 68, 68, 0.45); }
+        }
+        .posture-alert-border {
+            animation: alertPulse 1.5s infinite ease-in-out;
+        }
+        /* Кастомный скроллбар */
+        ::-webkit-scrollbar {
+            width: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #0f172a;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #334155;
+            border-radius: 9999px;
+        }
+        /* Стилизация ползунков */
+        input[type=range] {
+            -webkit-appearance: none;
+            background: transparent;
+        }
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            height: 16px;
+            width: 16px;
+            border-radius: 50%;
+            background: #38bdf8;
+            cursor: pointer;
+            margin-top: -6px;
+            box-shadow: 0 0 10px rgba(56, 189, 248, 0.5);
+        }
+        input[type=range]::-webkit-slider-runnable-track {
+            width: 100%;
+            height: 4px;
+            cursor: pointer;
+            background: #334155;
+            border-radius: 2px;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col font-sans antialiased selection:bg-sky-500/30">
+
+    <!-- Верхняя панель навигации -->
+    <header class="border-b border-slate-800/80 bg-slate-950/80 backdrop-blur-md sticky top-0 z-30">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+            <div class="flex items-center gap-3">
+                <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-sky-500 to-indigo-600 flex items-center justify-center shadow-lg shadow-sky-500/20">
+                    <i data-lucide="activity" class="w-5 h-5 text-white"></i>
+                </div>
+                <div>
+                    <h1 class="font-bold text-lg tracking-tight text-white flex items-center gap-2">
+                        PostureAI
+                        <span class="hidden sm:inline-block text-[11px] font-medium px-2 py-0.5 rounded-full bg-sky-500/10 text-sky-400 border border-sky-500/20">Фронтальный 3D-анализ</span>
+                    </h1>
+                </div>
+            </div>
+
+            <div class="flex items-center gap-2 sm:gap-2.5">
+                <!-- Переключатель видимости видеопотока (режим приватности / только скелет) -->
+                <button id="viewModeToggleBtn" title="Показать видео с камеры или только скелет" class="p-2.5 rounded-xl bg-slate-900 border border-slate-800 hover:border-slate-700 text-slate-300 hover:text-white transition flex items-center gap-2 text-sm">
+                    <span id="viewIconWrapper" class="flex items-center justify-center">
+                        <i data-lucide="eye" class="w-4 h-4 text-emerald-400"></i>
+                    </span>
+                    <span class="hidden md:inline" id="viewModeLabel">Камера: Видна</span>
+                </button>
+
+                <!-- Кнопка звука -->
+                <button id="soundToggleBtn" title="Звуковые уведомления" class="p-2.5 rounded-xl bg-slate-900 border border-slate-800 hover:border-slate-700 text-slate-300 hover:text-white transition flex items-center gap-2 text-sm">
+                    <span id="soundIconWrapper" class="flex items-center justify-center">
+                        <i data-lucide="volume-2" class="w-4 h-4 text-sky-400"></i>
+                    </span>
+                    <span class="hidden md:inline" id="soundLabel">Звук: Вкл</span>
+                </button>
+
+                <!-- Кнопка запуска/остановки камеры -->
+                <button id="cameraToggleBtn" class="px-4 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-sm transition shadow-lg shadow-sky-500/20 flex items-center gap-2">
+                    <span id="camBtnIconWrapper" class="flex items-center justify-center">
+                        <i data-lucide="video" class="w-4 h-4"></i>
+                    </span>
+                    <span id="cameraBtnText">Включить камеру</span>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- Основной контент -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+        
+        <!-- Информационный баннер / Сообщения статуса -->
+        <div id="messageBox" class="hidden mb-5 p-4 rounded-2xl bg-slate-900 border border-slate-800 flex items-center justify-between gap-4 transition-all">
+            <div class="flex items-center gap-3">
+                <span id="messageIconWrapper" class="shrink-0 flex items-center justify-center">
+                    <i data-lucide="info" class="w-5 h-5 text-sky-400"></i>
+                </span>
+                <p id="messageText" class="text-sm text-slate-200"></p>
+            </div>
+            <button onclick="hideMessage()" class="text-slate-400 hover:text-white p-1">
+                <i data-lucide="x" class="w-4 h-4"></i>
+            </button>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            
+            <!-- ЛЕВАЯ КОЛОНКА: Видеопоток, скелетный оверлей и калибровка (7 колонок) -->
+            <div class="lg:col-span-7 flex flex-col gap-5">
+                
+                <!-- Контейнер камеры -->
+                <div id="videoCard" class="relative rounded-3xl overflow-hidden bg-slate-900 border border-slate-800 shadow-2xl aspect-video flex items-center justify-center transition-all duration-300">
+                    
+                    <!-- Заглушка до включения камеры -->
+                    <div id="cameraPlaceholder" class="text-center p-6 max-w-md z-10">
+                        <div class="w-16 h-16 rounded-2xl bg-slate-800/80 border border-slate-700/80 flex items-center justify-center mx-auto mb-4">
+                            <i data-lucide="camera" class="w-8 h-8 text-sky-400"></i>
+                        </div>
+                        <h2 class="text-lg font-semibold text-white mb-2">Камера отключена</h2>
+                        <p class="text-sm text-slate-400 leading-relaxed">
+                            Видео обрабатывается локально в вашем браузере и никуда не отправляется. Нажмите «Включить камеру», чтобы начать.
+                        </p>
+                    </div>
+
+                    <!-- Индикатор загрузки модели MediaPipe -->
+                    <div id="modelLoader" class="hidden absolute inset-0 bg-slate-950/90 backdrop-blur-sm z-20 flex flex-col items-center justify-center p-6 text-center">
+                        <div class="w-10 h-10 border-4 border-sky-500/30 border-t-sky-400 rounded-full animate-spin mb-3"></div>
+                        <p class="text-sm font-medium text-white">Загрузка нейросети MediaPipe Pose...</p>
+                        <p class="text-xs text-slate-400 mt-1">Определение 33 биомеханических точек тела</p>
+                    </div>
+
+                    <!-- Видео элемент и Canvas поверх него -->
+                    <video id="webcam" class="hidden w-full h-full object-cover mirror-view transition-opacity duration-300" autoplay playsinline muted></video>
+                    <canvas id="overlayCanvas" class="hidden absolute inset-0 w-full h-full object-cover mirror-view pointer-events-none"></canvas>
+
+                    <!-- Оверлей обратного отсчета калибровки -->
+                    <div id="calibrationOverlay" class="hidden absolute inset-0 bg-slate-950/65 backdrop-blur-[2px] z-20 flex flex-col items-center justify-center text-center p-4">
+                        <span class="text-xs uppercase tracking-widest text-sky-400 font-semibold mb-2">Калибровка эталона</span>
+                        <div id="countdownNumber" class="text-7xl font-bold text-white drop-shadow-[0_0_20px_rgba(56,189,248,0.6)]">3</div>
+                        <p class="text-sm text-slate-200 mt-3 max-w-xs">Сядьте ровно, расправьте плечи, макушка тянется вверх, взгляд прямо в экран</p>
+                    </div>
+
+                    <!-- Верхние бейджи поверх видео -->
+                    <div id="videoHudTop" class="hidden absolute top-4 left-4 right-4 flex items-center justify-between z-10 pointer-events-none">
+                        <div class="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-950/75 backdrop-blur-md border border-slate-800/80">
+                            <span id="liveDot" class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                            <span id="postureStatusBadge" class="text-xs font-semibold text-white">Ожидание калибровки</span>
+                        </div>
+
+                        <div id="calibrationStatusBadge" class="px-3 py-1.5 rounded-xl bg-amber-500/20 backdrop-blur-md border border-amber-500/30 text-amber-300 text-xs font-medium flex items-center gap-1.5">
+                            <i data-lucide="alert-circle" class="w-3.5 h-3.5"></i>
+                            <span>Не откалибровано</span>
+                        </div>
+                    </div>
+
+                    <!-- Нижняя подсказка при плохой осанке поверх видео -->
+                    <div id="correctionBanner" class="hidden absolute bottom-4 left-4 right-4 px-4 py-3 rounded-2xl bg-red-950/85 backdrop-blur-md border border-red-500/40 text-red-100 text-sm font-medium flex items-center gap-3 z-10 shadow-lg">
+                        <i data-lucide="alert-triangle" class="w-5 h-5 text-red-400 shrink-0"></i>
+                        <span id="correctionText">Выпрямите спину и отведите голову немного назад</span>
+                    </div>
+                </div>
+
+                <!-- Панель управления калибровкой -->
+                <div class="p-5 rounded-3xl bg-slate-900/90 border border-slate-800 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4">
+                    <div class="flex-1">
+                        <div class="flex items-center gap-2 mb-1">
+                            <h3 class="font-semibold text-white text-sm">Эталонная осанка</h3>
+                            <span id="calibratedTimeTag" class="hidden text-[11px] text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-md border border-emerald-500/20">Зафиксировано</span>
+                        </div>
+                        <p class="text-xs text-slate-400 leading-relaxed">
+                            Сядьте в правильное положение перед монитором и нажмите кнопку, чтобы система запомнила ваши пропорции.
+                        </p>
+                    </div>
+                    <button id="calibrateBtn" disabled class="px-5 py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-semibold text-sm transition shadow-lg shadow-indigo-500/20 flex items-center justify-center gap-2 shrink-0">
+                        <i data-lucide="crosshair" class="w-4 h-4"></i>
+                        <span>Запомнить идеальную осанку</span>
+                    </button>
+                </div>
+
+                <!-- График осанки за последние минуты -->
+                <div class="p-5 rounded-3xl bg-slate-900/90 border border-slate-800">
+                    <div class="flex items-center justify-between mb-3">
+                        <div>
+                            <h3 class="text-sm font-semibold text-white">Динамика осанки (последние 3 минуты)</h3>
+                            <p class="text-xs text-slate-400">История индекса осанки в реальном времени</p>
+                        </div>
+                        <button onclick="resetStats()" class="text-xs text-slate-400 hover:text-sky-400 transition flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800/60">
+                            <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i>
+                            Сбросить
+                        </button>
+                    </div>
+                    <div class="w-full h-32 relative rounded-xl bg-slate-950/60 border border-slate-800/80 p-2">
+                        <canvas id="historyChart" class="w-full h-full"></canvas>
+                    </div>
+                </div>
+
+            </div>
+
+            <!-- ПРАВАЯ КОЛОНКА: Индекс осанки, 4 биомеханические метрики, настройки и статистика (5 колонок) -->
+            <div class="lg:col-span-5 flex flex-col gap-5">
+
+                <!-- Главная карточка рейтинга осанки -->
+                <div class="p-6 rounded-3xl bg-slate-900/90 border border-slate-800 relative overflow-hidden">
+                    <div class="flex items-center justify-between mb-2">
+                        <div>
+                            <span class="text-xs font-medium uppercase tracking-wider text-slate-400">Индекс осанки</span>
+                            <h2 id="mainStatusTitle" class="text-xl font-bold text-white mt-0.5">Ожидание запуска</h2>
+                            <p id="mainStatusAdvice" class="text-xs text-slate-400 mt-1">Включите камеру для начала анализа</p>
+                        </div>
+                        <!-- Круговой индикатор -->
+                        <div class="relative w-20 h-20 flex items-center justify-center shrink-0">
+                            <svg class="w-20 h-20 -rotate-90" viewBox="0 0 36 36">
+                                <path class="text-slate-800" stroke-width="3.2" stroke="currentColor" fill="none"
+                                    d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
+                                <path id="scoreCirclePath" class="text-sky-400 transition-all duration-300" stroke-dasharray="0, 100" stroke-width="3.2" stroke-linecap="round" stroke="currentColor" fill="none"
+                                    d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
+                            </svg>
+                            <span id="scoreValueText" class="absolute text-lg font-bold text-white">--%</span>
+                        </div>
+                    </div>
+
+                    <!-- Шкала прогресса задержки до сигнала -->
+                    <div id="alertDelayBarWrapper" class="hidden mt-3 pt-3 border-t border-slate-800/80">
+                        <div class="flex justify-between text-xs mb-1.5">
+                            <span class="text-amber-400 font-medium flex items-center gap-1.5">
+                                <i data-lucide="clock" class="w-3.5 h-3.5"></i>
+                                Фиксация нарушения...
+                            </span>
+                            <span id="alertCountdownText" class="text-slate-400">0.0 / 4.0 сек</span>
+                        </div>
+                        <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                            <div id="alertDelayBar" class="h-full bg-amber-500 transition-all duration-100" style="width: 0%"></div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Детальные биомеханические метрики (вид спереди) -->
+                <div class="p-5 rounded-3xl bg-slate-900/90 border border-slate-800 space-y-4">
+                    <div class="flex items-center justify-between">
+                        <h3 class="text-sm font-semibold text-white flex items-center gap-2">
+                            <i data-lucide="sliders" class="w-4 h-4 text-sky-400"></i>
+                            Биомеханика (вид спереди)
+                        </h3>
+                        <span class="text-[11px] text-slate-400">Отклонение от нормы</span>
+                    </div>
+
+                    <!-- Метрика 1: Вертикальное сжатие (Сутулость / Черепашья шея + Z-глубина) -->
+                    <div class="space-y-1.5">
+                        <div class="flex justify-between text-xs">
+                            <span class="text-slate-300 font-medium">Шея и сутулость (сжатие + Z)</span>
+                            <span id="metricNeckVal" class="font-semibold text-slate-400">—</span>
+                        </div>
+                        <div class="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
+                            <div id="metricNeckBar" class="h-full bg-emerald-400 transition-all duration-200" style="width: 0%"></div>
+                        </div>
+                        <p class="text-[11px] text-slate-500">Контролирует «проваливание» головы в плечи и выдвижение шеи вперёд</p>
+                    </div>
+
+                    <!-- Метрика 2: Перекос плеч -->
+                    <div class="space-y-1.5">
+                        <div class="flex justify-between text-xs">
+                            <span class="text-slate-300 font-medium">Симметрия плеч (перекос)</span>
+                            <span id="metricShoulderVal" class="font-semibold text-slate-400">—</span>
+                        </div>
+                        <div class="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
+                            <div id="metricShoulderBar" class="h-full bg-emerald-400 transition-all duration-200" style="width: 0%"></div>
+                        </div>
+                    </div>
+
+                    <!-- Метрика 3: Дистанция до экрана (приближение корпусом) -->
+                    <div class="space-y-1.5">
+                        <div class="flex justify-between text-xs">
+                            <span class="text-slate-300 font-medium">Дистанция до монитора</span>
+                            <span id="metricDistanceVal" class="font-semibold text-slate-400">—</span>
+                        </div>
+                        <div class="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
+                            <div id="metricDistanceBar" class="h-full bg-emerald-400 transition-all duration-200" style="width: 0%"></div>
+                        </div>
+                    </div>
+
+                    <!-- Метрика 4: Боковой наклон головы -->
+                    <div class="space-y-1.5">
+                        <div class="flex justify-between text-xs">
+                            <span class="text-slate-300 font-medium">Наклон головы вбок</span>
+                            <span id="metricTiltVal" class="font-semibold text-slate-400">—</span>
+                        </div>
+                        <div class="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
+                            <div id="metricTiltBar" class="h-full bg-emerald-400 transition-all duration-200" style="width: 0%"></div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Настройки чувствительности и задержки -->
+                <div class="p-5 rounded-3xl bg-slate-900/90 border border-slate-800 space-y-4">
+                    <h3 class="text-sm font-semibold text-white flex items-center gap-2">
+                        <i data-lucide="settings-2" class="w-4 h-4 text-sky-400"></i>
+                        Настройки контроля
+                    </h3>
+
+                    <div>
+                        <div class="flex justify-between text-xs mb-1.5">
+                            <span class="text-slate-300">Чувствительность детектора</span>
+                            <span id="sensitivityLabel" class="text-sky-400 font-semibold">Средняя (1.0x)</span>
+                        </div>
+                        <input id="sensitivitySlider" type="range" min="0.6" max="1.6" step="0.1" value="1.0" class="w-full">
+                        <div class="flex justify-between text-[10px] text-slate-500 mt-1">
+                            <span>Мягкий режим</span>
+                            <span>Оптимально</span>
+                            <span>Строгий контроль</span>
+                        </div>
+                    </div>
+
+                    <div>
+                        <div class="flex justify-between text-xs mb-1.5">
+                            <span class="text-slate-300">Задержка до сигнала (анти-ложные срабатывания)</span>
+                            <span id="delayLabel" class="text-sky-400 font-semibold">4 сек</span>
+                        </div>
+                        <input id="delaySlider" type="range" min="1" max="10" step="1" value="4" class="w-full">
+                    </div>
+                </div>
+
+                <!-- Статистика текущей сессии -->
+                <div class="p-5 rounded-3xl bg-slate-900/90 border border-slate-800">
+                    <h3 class="text-sm font-semibold text-white mb-3 flex items-center gap-2">
+                        <i data-lucide="bar-chart-3" class="w-4 h-4 text-sky-400"></i>
+                        Статистика сессии
+                    </h3>
+                    <div class="grid grid-cols-3 gap-2.5 text-center">
+                        <div class="p-3 rounded-2xl bg-slate-950/70 border border-slate-800/80">
+                            <span class="text-[11px] text-slate-400 block mb-1">Ровная спина</span>
+                            <span id="statGoodTime" class="text-sm font-bold text-emerald-400">00:00</span>
+                        </div>
+                        <div class="p-3 rounded-2xl bg-slate-950/70 border border-slate-800/80">
+                            <span class="text-[11px] text-slate-400 block mb-1">Сутулость</span>
+                            <span id="statBadTime" class="text-sm font-bold text-rose-400">00:00</span>
+                        </div>
+                        <div class="p-3 rounded-2xl bg-slate-950/70 border border-slate-800/80">
+                            <span class="text-[11px] text-slate-400 block mb-1">Эффективность</span>
+                            <span id="statEfficiency" class="text-sm font-bold text-sky-400">100%</span>
+                        </div>
+                    </div>
+                </div>
+
+            </div>
+        </div>
+    </main>
+
+    <!-- Подключение MediaPipe Tasks Vision через ES Module -->
+    <script type="module">
+        import {
+            PoseLandmarker,
+            FilesetResolver
+        } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+
+        // Инициализация иконок Lucide
+        lucide.createIcons();
+
+        // Глобальное состояние приложения
+        const state = {
+            poseLandmarker: null,
+            isCameraRunning: false,
+            isModelLoaded: false,
+            showCameraFeed: true, // Режим отображения: видеть себя (true) или только скелет (false)
+            stream: null,
+            soundEnabled: true,
+            audioCtx: null,
+            
+            // Калибровка (эталонные значения пользователя)
+            isCalibrated: false,
+            baseline: {
+                neckRatio: 0,
+                shoulderTilt: 0,
+                headTilt: 0,
+                shoulderWidth: 0,
+                zForwardDiff: 0
+            },
+            
+            // Сглаженные текущие значения (EMA фильтр от дрожания камеры)
+            smoothed: {
+                neckRatio: null,
+                shoulderTilt: null,
+                headTilt: null,
+                shoulderWidth: null,
+                zForwardDiff: null
+            },
+
+            // Параметры настроек
+            sensitivity: 1.0,
+            alertDelaySec: 4,
+
+            // Логика задержки оповещений
+            badPostureStartTime: null,
+            lastSoundAlertTime: 0,
+            isAlertActive: false,
+
+            // Статистика сессии
+            goodSeconds: 0,
+            badSeconds: 0,
+            lastFrameTimestamp: 0,
+            lastInferenceTime: 0, // Ограничение FPS инференса до ~25 Гц для экономии CPU/батареи
+            historyPoints: [],
+            lastHistoryRecord: 0
+        };
+
+        // DOM-элементы
+        const video = document.getElementById('webcam');
+        const canvas = document.getElementById('overlayCanvas');
+        const ctx = canvas.getContext('2d');
+        const historyCanvas = document.getElementById('historyChart');
+        const historyCtx = historyCanvas.getContext('2d');
+
+        const cameraToggleBtn = document.getElementById('cameraToggleBtn');
+        const cameraBtnText = document.getElementById('cameraBtnText');
+        const calibrateBtn = document.getElementById('calibrateBtn');
+        const soundToggleBtn = document.getElementById('soundToggleBtn');
+        const viewModeToggleBtn = document.getElementById('viewModeToggleBtn');
+        const sensitivitySlider = document.getElementById('sensitivitySlider');
+        const delaySlider = document.getElementById('delaySlider');
+
+        // Восстановление прошлой калибровки из localStorage (если пользователь уже настраивал)
+        try {
+            const savedBaseline = localStorage.getItem('posture_ai_baseline_v1');
+            if (savedBaseline) {
+                state.baseline = JSON.parse(savedBaseline);
+                state.isCalibrated = true;
+                const badge = document.getElementById('calibrationStatusBadge');
+                badge.className = "px-3 py-1.5 rounded-xl bg-emerald-500/20 backdrop-blur-md border border-emerald-500/30 text-emerald-300 text-xs font-medium flex items-center gap-1.5";
+                badge.innerHTML = `<i data-lucide="check-circle" class="w-3.5 h-3.5"></i><span>Эталон загружен</span>`;
+                document.getElementById('calibratedTimeTag').classList.remove('hidden');
+                lucide.createIcons();
+            }
+        } catch (e) {}
+
+        // Утилиты для уведомлений в интерфейсе
+        window.showMessage = function(text, type = 'info') {
+            const box = document.getElementById('messageBox');
+            const msgText = document.getElementById('messageText');
+            const msgIconWrapper = document.getElementById('messageIconWrapper');
+            
+            msgText.textContent = text;
+            box.classList.remove('hidden', 'border-red-500/40', 'border-emerald-500/40', 'border-slate-800');
+            
+            if (type === 'error') {
+                box.classList.add('border-red-500/40');
+                msgIconWrapper.innerHTML = '<i data-lucide="alert-circle" class="w-5 h-5 text-red-400"></i>';
+            } else if (type === 'success') {
+                box.classList.add('border-emerald-500/40');
+                msgIconWrapper.innerHTML = '<i data-lucide="check-circle-2" class="w-5 h-5 text-emerald-400"></i>';
+            } else {
+                box.classList.add('border-slate-800');
+                msgIconWrapper.innerHTML = '<i data-lucide="info" class="w-5 h-5 text-sky-400"></i>';
+            }
+            lucide.createIcons({ root: msgIconWrapper });
+        };
+
+        window.hideMessage = function() {
+            document.getElementById('messageBox').classList.add('hidden');
+        };
+
+        // Синтезатор мягкого звукового сигнала через Web Audio API
+        function playGentleChime() {
+            if (!state.soundEnabled) return;
+            try {
+                if (!state.audioCtx) {
+                    state.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                }
+                if (state.audioCtx.state === 'suspended') {
+                    state.audioCtx.resume();
+                }
+
+                const now = state.audioCtx.currentTime;
+                const freqs = [523.25, 659.25];
+                freqs.forEach((freq, idx) => {
+                    const osc = state.audioCtx.createOscillator();
+                    const gain = state.audioCtx.createGain();
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(freq, now + idx * 0.14);
+
+                    gain.gain.setValueAtTime(0.001, now + idx * 0.14);
+                    gain.gain.exponentialRampToValueAtTime(0.08, now + idx * 0.14 + 0.04);
+                    gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.14 + 0.55);
+
+                    osc.connect(gain);
+                    gain.connect(state.audioCtx.destination);
+                    osc.start(now + idx * 0.14);
+                    osc.stop(now + idx * 0.14 + 0.6);
+                });
+            } catch (e) {
+                console.warn("Audio API недоступен:", e);
+            }
+        }
+
+        // Инициализация MediaPipe Pose Landmarker
+        async function initPoseLandmarker() {
+            if (state.poseLandmarker) return true;
+            document.getElementById('modelLoader').classList.remove('hidden');
+            try {
+                const vision = await FilesetResolver.forVisionTasks(
+                    "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
+                );
+                state.poseLandmarker = await PoseLandmarker.createFromOptions(vision, {
+                    baseOptions: {
+                        modelAssetPath: "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task",
+                        delegate: "GPU"
+                    },
+                    runningMode: "VIDEO",
+                    numPoses: 1,
+                    minPoseDetectionConfidence: 0.55,
+                    minPosePresenceConfidence: 0.55,
+                    minTrackingConfidence: 0.55
+                });
+                state.isModelLoaded = true;
+                document.getElementById('modelLoader').classList.add('hidden');
+                return true;
+            } catch (error) {
+                document.getElementById('modelLoader').classList.add('hidden');
+                showMessage("Ошибка загрузки модели MediaPipe. Проверьте подключение к интернету.", "error");
+                console.error(error);
+                return false;
+            }
+        }
+
+        // Включение/выключение веб-камеры
+        window.toggleCamera = async function() {
+            if (state.isCameraRunning) {
+                stopCamera();
+                return;
+            }
+
+            if (!state.audioCtx) {
+                try {
+                    state.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                } catch (e) {}
+            }
+
+            const loaded = await initPoseLandmarker();
+            if (!loaded) return;
+
+            try {
+                state.stream = await navigator.mediaDevices.getUserMedia({
+                    video: {
+                        width: { ideal: 960 },
+                        height: { ideal: 540 },
+                        frameRate: { ideal: 30 },
+                        facingMode: "user"
+                    },
+                    audio: false
+                });
+
+                video.srcObject = state.stream;
+                video.onloadedmetadata = () => {
+                    video.play();
+                    state.isCameraRunning = true;
+                    state.lastFrameTimestamp = performance.now();
+
+                    document.getElementById('cameraPlaceholder').classList.add('hidden');
+                    video.classList.remove('hidden');
+                    video.style.opacity = state.showCameraFeed ? '1' : '0';
+                    canvas.classList.remove('hidden');
+                    document.getElementById('videoHudTop').classList.remove('hidden');
+
+                    cameraBtnText.textContent = "Остановить камеру";
+                    cameraToggleBtn.classList.replace('bg-sky-500', 'bg-slate-800');
+                    cameraToggleBtn.classList.replace('hover:bg-sky-400', 'hover:bg-slate-700');
+                    cameraToggleBtn.classList.replace('text-slate-950', 'text-white');
+
+                    calibrateBtn.disabled = false;
+
+                    if (!state.isCalibrated) {
+                        showMessage("Камера активна! Сядьте ровно и нажмите «Запомнить идеальную осанку» для точной настройки.", "info");
+                    }
+
+                    requestAnimationFrame(processVideoFrame);
+                };
+            } catch (err) {
+                showMessage("Не удалось получить доступ к веб-камере. Разрешите использование камеры в настройках браузера.", "error");
+                console.error(err);
+            }
+        };
+
+        function stopCamera() {
+            state.isCameraRunning = false;
+            if (state.stream) {
+                state.stream.getTracks().forEach(track => track.stop());
+                state.stream = null;
+            }
+            video.classList.add('hidden');
+            canvas.classList.add('hidden');
+            document.getElementById('videoHudTop').classList.add('hidden');
+            document.getElementById('correctionBanner').classList.add('hidden');
+            document.getElementById('videoCard').classList.remove('posture-alert-border');
+            document.getElementById('cameraPlaceholder').classList.remove('hidden');
+
+            cameraBtnText.textContent = "Включить камеру";
+            cameraToggleBtn.classList.replace('bg-slate-800', 'bg-sky-500');
+            cameraToggleBtn.classList.replace('hover:bg-slate-700', 'hover:bg-sky-400');
+            cameraToggleBtn.classList.replace('text-white', 'text-slate-950');
+            calibrateBtn.disabled = true;
+        }
+
+        // Калибровка эталонной осанки с 3-секундным таймером
+        calibrateBtn.addEventListener('click', () => {
+            if (!state.isCameraRunning) return;
+
+            const overlay = document.getElementById('calibrationOverlay');
+            const numEl = document.getElementById('countdownNumber');
+            overlay.classList.remove('hidden');
+            calibrateBtn.disabled = true;
+
+            let count = 3;
+            numEl.textContent = count;
+
+            const interval = setInterval(() => {
+                count--;
+                if (count > 0) {
+                    numEl.textContent = count;
+                } else {
+                    clearInterval(interval);
+                    overlay.classList.add('hidden');
+                    calibrateBtn.disabled = false;
+
+                    if (state.smoothed.neckRatio !== null) {
+                        state.baseline = {
+                            neckRatio: state.smoothed.neckRatio,
+                            shoulderTilt: state.smoothed.shoulderTilt,
+                            headTilt: state.smoothed.headTilt,
+                            shoulderWidth: state.smoothed.shoulderWidth,
+                            zForwardDiff: state.smoothed.zForwardDiff
+                        };
+                        state.isCalibrated = true;
+                        state.badPostureStartTime = null;
+
+                        try {
+                            localStorage.setItem('posture_ai_baseline_v1', JSON.stringify(state.baseline));
+                        } catch (e) {}
+
+                        const badge = document.getElementById('calibrationStatusBadge');
+                        badge.className = "px-3 py-1.5 rounded-xl bg-emerald-500/20 backdrop-blur-md border border-emerald-500/30 text-emerald-300 text-xs font-medium flex items-center gap-1.5";
+                        badge.innerHTML = `<i data-lucide="check-circle" class="w-3.5 h-3.5"></i><span>Эталон задан</span>`;
+                        document.getElementById('calibratedTimeTag').classList.remove('hidden');
+                        lucide.createIcons();
+
+                        playGentleChime();
+                        showMessage("Эталонная осанка успешно записана и сохранена! Система отслеживает отклонения.", "success");
+                    } else {
+                        showMessage("Не удалось распознать плечи и голову. Убедитесь, что вы хорошо освещены и находитесь в кадре.", "error");
+                    }
+                }
+            }, 1000);
+        });
+
+        // Извлечение биомеханических метрик из точек MediaPipe (вид спереди)
+        function extractPostureMetrics(landmarks, worldLandmarks) {
+            const nose = landmarks[0];
+            const leftEye = landmarks[2];
+            const rightEye = landmarks[5];
+            const leftEar = landmarks[7];
+            const rightEar = landmarks[8];
+            const leftShoulder = landmarks[11];
+            const rightShoulder = landmarks[12];
+
+            if (!leftShoulder || !rightShoulder || leftShoulder.visibility < 0.5 || rightShoulder.visibility < 0.5) {
+                return null;
+            }
+
+            const dxShoulder = leftShoulder.x - rightShoulder.x;
+            const dyShoulder = leftShoulder.y - rightShoulder.y;
+            const shoulderWidth = Math.hypot(dxShoulder, dyShoulder);
+
+            if (shoulderWidth < 0.05) return null;
+
+            const midShoulderX = (leftShoulder.x + rightShoulder.x) / 2;
+            const midShoulderY = (leftShoulder.y + rightShoulder.y) / 2;
+
+            const earValid = (leftEar && rightEar && leftEar.visibility > 0.4 && rightEar.visibility > 0.4);
+            const headCenterX = earValid
+                ? (leftEar.x + rightEar.x) / 2
+                : (leftEye.x + rightEye.x) / 2;
+            const headCenterY = earValid
+                ? (leftEar.y + rightEar.y) / 2
+                : (leftEye.y + rightEye.y) / 2;
+
+            const verticalNeckDist = midShoulderY - headCenterY;
+            const neckRatio = verticalNeckDist / shoulderWidth;
+            const shoulderTilt = (leftShoulder.y - rightShoulder.y) / shoulderWidth;
+
+            const dxHead = earValid ? (leftEar.x - rightEar.x) : (leftEye.x - rightEye.x);
+            const dyHead = earValid ? (leftEar.y - rightEar.y) : (leftEye.y - rightEye.y);
+            const headDist = Math.hypot(dxHead, dyHead) || 0.01;
+            const headTilt = dyHead / headDist;
+
+            let zForwardDiff = 0;
+            if (worldLandmarks && worldLandmarks[11] && worldLandmarks[12] && worldLandmarks[0]) {
+                const wMidShoulderZ = (worldLandmarks[11].z + worldLandmarks[12].z) / 2;
+                const wHeadZ = (worldLandmarks[7] && worldLandmarks[8])
+                    ? (worldLandmarks[7].z + worldLandmarks[8].z) / 2
+                    : worldLandmarks[0].z;
+                zForwardDiff = wMidShoulderZ - wHeadZ;
+            } else {
+                const midShoulderZ = (leftShoulder.z + rightShoulder.z) / 2;
+                zForwardDiff = midShoulderZ - nose.z;
+            }
+
+            return {
+                neckRatio,
+                shoulderTilt,
+                headTilt,
+                shoulderWidth,
+                zForwardDiff,
+                points: {
+                    nose, leftEye, rightEye, leftEar, rightEar,
+                    leftShoulder, rightShoulder,
+                    midShoulder: { x: midShoulderX, y: midShoulderY },
+                    headCenter: { x: headCenterX, y: headCenterY }
+                }
+            };
+        }
+
+        // Оценка осанки на основе калибровки и текущих сглаженных метрик
+        function evaluatePosture(current) {
+            const sens = state.sensitivity;
+            const base = state.isCalibrated ? state.baseline : {
+                neckRatio: 0.56,
+                shoulderTilt: 0.0,
+                headTilt: 0.0,
+                shoulderWidth: current.shoulderWidth,
+                zForwardDiff: current.zForwardDiff
+            };
+
+            const neckDrop = Math.max(0, (base.neckRatio - current.neckRatio) / (base.neckRatio || 0.5));
+            const zSurge = Math.max(0, (current.zForwardDiff - base.zForwardDiff));
+            const neckPenalty = Math.min(100, ((neckDrop * 260) + (zSurge * 140)) * sens);
+
+            const shoulderDiff = Math.abs(current.shoulderTilt - base.shoulderTilt);
+            const shoulderPenalty = Math.min(100, maxZero((shoulderDiff - 0.025) * 480 * sens));
+
+            const widthGrowth = state.isCalibrated
+                ? Math.max(0, (current.shoulderWidth - base.shoulderWidth) / base.shoulderWidth)
+                : 0;
+            const distancePenalty = Math.min(100, maxZero((widthGrowth - 0.06) * 350 * sens));
+
+            const tiltDiff = Math.abs(current.headTilt - base.headTilt);
+            const tiltPenalty = Math.min(100, maxZero((tiltDiff - 0.045) * 320 * sens));
+
+            const weightedPenalty = (
+                neckPenalty * 0.48 +
+                shoulderPenalty * 0.22 +
+                distancePenalty * 0.18 +
+                tiltPenalty * 0.12
+            );
+
+            const totalScore = Math.max(0, Math.min(100, Math.round(100 - weightedPenalty)));
+
+            let primaryIssue = "Отличная осанка";
+            let advice = "Так держать! Спина и шея в нейтральном положении.";
+            if (totalScore < 72) {
+                const maxP = Math.max(neckPenalty, shoulderPenalty, distancePenalty, tiltPenalty);
+                if (maxP === neckPenalty) {
+                    primaryIssue = "Сутулость / Вытянута шея";
+                    advice = "Расправьте плечи и потянитесь макушкой вверх (уберите шею назад)";
+                } else if (maxP === shoulderPenalty) {
+                    primaryIssue = "Перекос плеч";
+                    advice = "Выровняйте плечи горизонтально, не опирайтесь на один локоть";
+                } else if (maxP === distancePenalty) {
+                    primaryIssue = "Слишком близко к экрану";
+                    advice = "Откиньтесь на спинку кресла, не нависайте над монитором";
+                } else {
+                    primaryIssue = "Наклон головы вбок";
+                    advice = "Выровняйте голову прямо относительно монитора";
+                }
+            } else if (totalScore < 85) {
+                primaryIssue = "Лёгкое отклонение";
+                advice = "Следите за положением плеч и шеи";
+            }
+
+            return {
+                score: totalScore,
+                neckPenalty: Math.round(neckPenalty),
+                shoulderPenalty: Math.round(shoulderPenalty),
+                distancePenalty: Math.round(distancePenalty),
+                tiltPenalty: Math.round(tiltPenalty),
+                primaryIssue,
+                advice
+            };
+        }
+
+        function maxZero(val) {
+            return val > 0 ? val : 0;
+        }
+
+        // Отрисовка скелетного оверлея на Canvas поверх видео
+        function drawSkeletonOverlay(points, score) {
+            const w = canvas.width;
+            const h = canvas.height;
+            ctx.clearRect(0, 0, w, h);
+
+            let mainColor = '#34d399';
+            let glowColor = 'rgba(52, 211, 153, 0.5)';
+            if (score < 72) {
+                mainColor = '#f87171';
+                glowColor = 'rgba(248, 113, 113, 0.6)';
+            } else if (score < 85) {
+                mainColor = '#fbbf24';
+                glowColor = 'rgba(251, 191, 36, 0.5)';
+            }
+
+            const ls = { x: points.leftShoulder.x * w, y: points.leftShoulder.y * h };
+            const rs = { x: points.rightShoulder.x * w, y: points.rightShoulder.y * h };
+            const midS = { x: points.midShoulder.x * w, y: points.midShoulder.y * h };
+            const headC = { x: points.headCenter.x * w, y: points.headCenter.y * h };
+            const nose = { x: points.nose.x * w, y: points.nose.y * h };
+
+            ctx.save();
+            ctx.lineCap = 'round';
+
+            ctx.beginPath();
+            ctx.setLineDash([6, 6]);
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
+            ctx.lineWidth = 1.5;
+            ctx.moveTo(ls.x - 30, midS.y);
+            ctx.lineTo(rs.x + 30, midS.y);
+            ctx.stroke();
+
+            ctx.beginPath();
+            ctx.moveTo(midS.x, midS.y);
+            ctx.lineTo(midS.x, headC.y - 40);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            ctx.beginPath();
+            ctx.strokeStyle = mainColor;
+            ctx.shadowColor = glowColor;
+            ctx.shadowBlur = 12;
+            ctx.lineWidth = 4;
+            ctx.moveTo(ls.x, ls.y);
+            ctx.lineTo(rs.x, rs.y);
+            ctx.stroke();
+
+            ctx.beginPath();
+            ctx.lineWidth = 3.5;
+            ctx.moveTo(midS.x, midS.y);
+            ctx.lineTo(headC.x, headC.y);
+            ctx.lineTo(nose.x, nose.y);
+            ctx.stroke();
+
+            if (points.leftEar && points.rightEar && points.leftEar.visibility > 0.4 && points.rightEar.visibility > 0.4) {
+                ctx.beginPath();
+                ctx.lineWidth = 2;
+                ctx.strokeStyle = 'rgba(56, 189, 248, 0.75)';
+                ctx.moveTo(points.leftEar.x * w, points.leftEar.y * h);
+                ctx.lineTo(points.rightEar.x * w, points.rightEar.y * h);
+                ctx.stroke();
+            }
+
+            const nodes = [
+                { pt: ls, r: 7, color: mainColor },
+                { pt: rs, r: 7, color: mainColor },
+                { pt: midS, r: 5, color: '#ffffff' },
+                { pt: headC, r: 5, color: '#38bdf8' },
+                { pt: nose, r: 5, color: mainColor }
+            ];
+
+            if (points.leftEar && points.leftEar.visibility > 0.4) {
+                nodes.push({ pt: { x: points.leftEar.x * w, y: points.leftEar.y * h }, r: 4.5, color: '#38bdf8' });
+            }
+            if (points.rightEar && points.rightEar.visibility > 0.4) {
+                nodes.push({ pt: { x: points.rightEar.x * w, y: points.rightEar.y * h }, r: 4.5, color: '#38bdf8' });
+            }
+
+            nodes.forEach(node => {
+                ctx.beginPath();
+                ctx.fillStyle = node.color;
+                ctx.arc(node.pt.x, node.pt.y, node.r, 0, Math.PI * 2);
+                ctx.fill();
+
+                ctx.beginPath();
+                ctx.strokeStyle = '#090d16';
+                ctx.lineWidth = 2;
+                ctx.arc(node.pt.x, node.pt.y, node.r, 0, Math.PI * 2);
+                ctx.stroke();
+            });
+
+            ctx.restore();
+        }
+
+        // Обновление интерфейса и логики умных оповещений
+        function updateDashboard(evalResult, now) {
+            const { score, neckPenalty, shoulderPenalty, distancePenalty, tiltPenalty, primaryIssue, advice } = evalResult;
+
+            const scorePath = document.getElementById('scoreCirclePath');
+            const scoreText = document.getElementById('scoreValueText');
+            const mainTitle = document.getElementById('mainStatusTitle');
+            const mainAdvice = document.getElementById('mainStatusAdvice');
+            const badgeText = document.getElementById('postureStatusBadge');
+            const liveDot = document.getElementById('liveDot');
+
+            scorePath.setAttribute('stroke-dasharray', `${score}, 100`);
+            scoreText.textContent = `${score}%`;
+            mainTitle.textContent = state.isCalibrated ? primaryIssue : `${primaryIssue} (без калибровки)`;
+            mainAdvice.textContent = advice;
+            badgeText.textContent = `${score}% • ${primaryIssue}`;
+
+            scorePath.classList.remove('text-emerald-400', 'text-amber-400', 'text-rose-500', 'text-sky-400');
+            liveDot.classList.remove('bg-emerald-400', 'bg-amber-400', 'bg-rose-500', 'bg-slate-400');
+
+            if (score >= 85) {
+                scorePath.classList.add('text-emerald-400');
+                liveDot.classList.add('bg-emerald-400');
+            } else if (score >= 72) {
+                scorePath.classList.add('text-amber-400');
+                liveDot.classList.add('bg-amber-400');
+            } else {
+                scorePath.classList.add('text-rose-500');
+                liveDot.classList.add('bg-rose-500');
+            }
+
+            updateMetricBar('metricNeckBar', 'metricNeckVal', neckPenalty);
+            updateMetricBar('metricShoulderBar', 'metricShoulderVal', shoulderPenalty);
+            updateMetricBar('metricDistanceBar', 'metricDistanceVal', distancePenalty);
+            updateMetricBar('metricTiltBar', 'metricTiltVal', tiltPenalty);
+
+            const delayWrapper = document.getElementById('alertDelayBarWrapper');
+            const delayBar = document.getElementById('alertDelayBar');
+            const countdownText = document.getElementById('alertCountdownText');
+            const videoCard = document.getElementById('videoCard');
+            const correctionBanner = document.getElementById('correctionBanner');
+            const correctionText = document.getElementById('correctionText');
+
+            const isBad = score < 72;
+
+            if (isBad && state.isCalibrated) {
+                if (!state.badPostureStartTime) {
+                    state.badPostureStartTime = now;
+                }
+                const elapsedSec = (now - state.badPostureStartTime) / 1000;
+                const progress = Math.min(100, (elapsedSec / state.alertDelaySec) * 100);
+
+                delayWrapper.classList.remove('hidden');
+                delayBar.style.width = `${progress}%`;
+                countdownText.textContent = `${Math.min(elapsedSec, state.alertDelaySec).toFixed(1)} / ${state.alertDelaySec}.0 сек`;
+
+                if (elapsedSec >= state.alertDelaySec) {
+                    state.isAlertActive = true;
+                    videoCard.classList.add('posture-alert-border');
+                    correctionBanner.classList.remove('hidden');
+                    correctionText.textContent = advice;
+
+                    if (now - state.lastSoundAlertTime > 8000) {
+                        playGentleChime();
+                        state.lastSoundAlertTime = now;
+                    }
+                }
+            } else {
+                state.badPostureStartTime = null;
+                state.isAlertActive = false;
+                delayWrapper.classList.add('hidden');
+                delayBar.style.width = '0%';
+                videoCard.classList.remove('posture-alert-border');
+                correctionBanner.classList.add('hidden');
+            }
+
+            const dt = (now - state.lastFrameTimestamp) / 1000;
+            if (dt > 0 && dt < 1.0) {
+                if (score >= 72) {
+                    state.goodSeconds += dt;
+                } else {
+                    state.badSeconds += dt;
+                }
+                renderSessionStats();
+            }
+
+            if (now - state.lastHistoryRecord > 1500) {
+                state.historyPoints.push({ time: now, score });
+                if (state.historyPoints.length > 120) {
+                    state.historyPoints.shift();
+                }
+                state.lastHistoryRecord = now;
+                drawHistoryChart();
+            }
+        }
+
+        function updateMetricBar(barId, valId, penalty) {
+            const bar = document.getElementById(barId);
+            const val = document.getElementById(valId);
+
+            bar.style.width = `${Math.max(4, penalty)}%`;
+            bar.classList.remove('bg-emerald-400', 'bg-amber-400', 'bg-rose-500');
+
+            if (penalty < 25) {
+                bar.classList.add('bg-emerald-400');
+                val.textContent = "Норма";
+                val.className = "font-semibold text-emerald-400";
+            } else if (penalty < 55) {
+                bar.classList.add('bg-amber-400');
+                val.textContent = `Лёгкое (${penalty}%)`;
+                val.className = "font-semibold text-amber-400";
+            } else {
+                bar.classList.add('bg-rose-500');
+                val.textContent = `Высокое (${penalty}%)`;
+                val.className = "font-semibold text-rose-400";
+            }
+        }
+
+        function formatDuration(totalSec) {
+            const m = Math.floor(totalSec / 60).toString().padStart(2, '0');
+            const s = Math.floor(totalSec % 60).toString().padStart(2, '0');
+            return `${m}:${s}`;
+        }
+
+        function renderSessionStats() {
+            document.getElementById('statGoodTime').textContent = formatDuration(state.goodSeconds);
+            document.getElementById('statBadTime').textContent = formatDuration(state.badSeconds);
+            const total = state.goodSeconds + state.badSeconds;
+            const eff = total > 1 ? Math.round((state.goodSeconds / total) * 100) : 100;
+            document.getElementById('statEfficiency').textContent = `${eff}%`;
+        }
+
+        window.resetStats = function() {
+            state.goodSeconds = 0;
+            state.badSeconds = 0;
+            state.historyPoints = [];
+            renderSessionStats();
+            drawHistoryChart();
+        };
+
+        // Отрисовка графика динамики осанки на Canvas
+        function drawHistoryChart() {
+            const rect = historyCanvas.parentElement.getBoundingClientRect();
+            historyCanvas.width = rect.width * window.devicePixelRatio;
+            historyCanvas.height = rect.height * window.devicePixelRatio;
+            historyCtx.scale(window.devicePixelRatio, window.devicePixelRatio);
+
+            const w = rect.width;
+            const h = rect.height;
+            historyCtx.clearRect(0, 0, w, h);
+
+            const thresholdY = h - (0.72 * h);
+            historyCtx.beginPath();
+            historyCtx.setLineDash([4, 4]);
+            historyCtx.strokeStyle = 'rgba(248, 113, 113, 0.35)';
+            historyCtx.lineWidth = 1;
+            historyCtx.moveTo(0, thresholdY);
+            historyCtx.lineTo(w, thresholdY);
+            historyCtx.stroke();
+            historyCtx.setLineDash([]);
+
+            const pts = state.historyPoints;
+            if (pts.length < 2) {
+                historyCtx.fillStyle = '#64748b';
+                historyCtx.font = '11px Inter, sans-serif';
+                historyCtx.textAlign = 'center';
+                historyCtx.fillText('Накопление данных графика...', w / 2, h / 2);
+                return;
+            }
+
+            const stepX = w / (pts.length - 1);
+            const grad = historyCtx.createLinearGradient(0, 0, 0, h);
+            grad.addColorStop(0, 'rgba(56, 189, 248, 0.28)');
+            grad.addColorStop(1, 'rgba(56, 189, 248, 0.0)');
+
+            historyCtx.beginPath();
+            pts.forEach((p, i) => {
+                const x = i * stepX;
+                const y = h - ((p.score / 100) * (h - 10)) - 5;
+                if (i === 0) historyCtx.moveTo(x, y);
+                else historyCtx.lineTo(x, y);
+            });
+
+            historyCtx.strokeStyle = '#38bdf8';
+            historyCtx.lineWidth = 2;
+            historyCtx.stroke();
+
+            historyCtx.lineTo(w, h);
+            historyCtx.lineTo(0, h);
+            historyCtx.closePath();
+            historyCtx.fillStyle = grad;
+            historyCtx.fill();
+        }
+
+        // Главный цикл обработки кадров (с оптимизацией FPS нейросети до ~25 Гц)
+        function processVideoFrame() {
+            if (!state.isCameraRunning) return;
+
+            const now = performance.now();
+
+            if (video.readyState >= 2 && (now - state.lastInferenceTime >= 38)) {
+                state.lastInferenceTime = now;
+
+                if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
+                    canvas.width = video.videoWidth;
+                    canvas.height = video.videoHeight;
+                }
+
+                const results = state.poseLandmarker.detectForVideo(video, now);
+
+                if (results.landmarks && results.landmarks.length > 0) {
+                    const landmarks = results.landmarks[0];
+                    const worldLandmarks = results.worldLandmarks ? results.worldLandmarks[0] : null;
+                    const raw = extractPostureMetrics(landmarks, worldLandmarks);
+
+                    if (raw) {
+                        const alpha = 0.22;
+                        if (state.smoothed.neckRatio === null) {
+                            state.smoothed.neckRatio = raw.neckRatio;
+                            state.smoothed.shoulderTilt = raw.shoulderTilt;
+                            state.smoothed.headTilt = raw.headTilt;
+                            state.smoothed.shoulderWidth = raw.shoulderWidth;
+                            state.smoothed.zForwardDiff = raw.zForwardDiff;
+                        } else {
+                            state.smoothed.neckRatio += alpha * (raw.neckRatio - state.smoothed.neckRatio);
+                            state.smoothed.shoulderTilt += alpha * (raw.shoulderTilt - state.smoothed.shoulderTilt);
+                            state.smoothed.headTilt += alpha * (raw.headTilt - state.smoothed.headTilt);
+                            state.smoothed.shoulderWidth += alpha * (raw.shoulderWidth - state.smoothed.shoulderWidth);
+                            state.smoothed.zForwardDiff += alpha * (raw.zForwardDiff - state.smoothed.zForwardDiff);
+                        }
+
+                        const evaluation = evaluatePosture(state.smoothed);
+                        drawSkeletonOverlay(raw.points, evaluation.score);
+                        updateDashboard(evaluation, now);
+                    } else {
+                        handleUserAway();
+                    }
+                } else {
+                    handleUserAway();
+                }
+
+                state.lastFrameTimestamp = now;
+            }
+
+            requestAnimationFrame(processVideoFrame);
+        }
+
+        // Авто-пауза, если пользователь отошёл от компьютера
+        function handleUserAway() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            state.badPostureStartTime = null;
+            document.getElementById('alertDelayBarWrapper').classList.add('hidden');
+            document.getElementById('correctionBanner').classList.add('hidden');
+            document.getElementById('videoCard').classList.remove('posture-alert-border');
+            document.getElementById('postureStatusBadge').textContent = "Авто-пауза • Вы не в кадре";
+            const liveDot = document.getElementById('liveDot');
+            liveDot.classList.remove('bg-emerald-400', 'bg-amber-400', 'bg-rose-500');
+            liveDot.classList.add('bg-slate-400');
+        }
+
+        // Обработчики элементов управления
+        cameraToggleBtn.addEventListener('click', toggleCamera);
+
+        viewModeToggleBtn.addEventListener('click', () => {
+            state.showCameraFeed = !state.showCameraFeed;
+            const iconWrapper = document.getElementById('viewIconWrapper');
+            const label = document.getElementById('viewModeLabel');
+            if (state.showCameraFeed) {
+                video.style.opacity = '1';
+                iconWrapper.innerHTML = '<i data-lucide="eye" class="w-4 h-4 text-emerald-400"></i>';
+                label.textContent = 'Камера: Видна';
+            } else {
+                video.style.opacity = '0';
+                iconWrapper.innerHTML = '<i data-lucide="eye-off" class="w-4 h-4 text-amber-400"></i>';
+                label.textContent = 'Только скелет';
+            }
+            lucide.createIcons({ root: iconWrapper });
+        });
+
+        soundToggleBtn.addEventListener('click', () => {
+            state.soundEnabled = !state.soundEnabled;
+            const iconWrapper = document.getElementById('soundIconWrapper');
+            const label = document.getElementById('soundLabel');
+            if (state.soundEnabled) {
+                iconWrapper.innerHTML = '<i data-lucide="volume-2" class="w-4 h-4 text-sky-400"></i>';
+                label.textContent = 'Звук: Вкл';
+                playGentleChime();
+            } else {
+                iconWrapper.innerHTML = '<i data-lucide="volume-x" class="w-4 h-4 text-slate-500"></i>';
+                label.textContent = 'Звук: Выкл';
+            }
+            lucide.createIcons({ root: iconWrapper });
+        });
+
+        sensitivitySlider.addEventListener('input', (e) => {
+            state.sensitivity = parseFloat(e.target.value);
+            let modeText = "Средняя";
+            if (state.sensitivity < 0.9) modeText = "Мягкая";
+            else if (state.sensitivity > 1.2) modeText = "Строгая";
+            document.getElementById('sensitivityLabel').textContent = `${modeText} (${state.sensitivity.toFixed(1)}x)`;
+        });
+
+        delaySlider.addEventListener('input', (e) => {
+            state.alertDelaySec = parseInt(e.target.value, 10);
+            document.getElementById('delayLabel').textContent = `${state.alertDelaySec} сек`;
+        });
+
+        window.addEventListener('resize', drawHistoryChart);
+        window.addEventListener('load', drawHistoryChart);
+    </script>
+</body>
+</html>
